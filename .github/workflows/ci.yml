@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.os }} / ${{ matrix.compiler }} / ${{ matrix.build_type }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            compiler: gcc
+            build_type: Debug
+          - os: ubuntu-latest
+            compiler: gcc
+            build_type: Release
+          - os: ubuntu-latest
+            compiler: clang
+            build_type: Debug
+          - os: windows-latest
+            compiler: msvc
+            build_type: Debug
+          - os: macos-latest
+            compiler: clang
+            build_type: Debug
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (Unix)
+        if: runner.os != 'Windows'
+        env:
+          CXX: ${{ matrix.compiler == 'gcc' && 'g++' || 'clang++' }}
+          CC:  ${{ matrix.compiler == 'gcc' && 'gcc' || 'clang' }}
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DMGDF_BUILD_TESTS=ON \
+            -DMGDF_WERROR=ON
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S . -B build `
+            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} `
+            -DMGDF_BUILD_TESTS=ON `
+            -DMGDF_WERROR=ON
+
+      - name: Build
+        run: cmake --build build --config ${{ matrix.build_type }} --parallel
+
+      - name: Test
+        run: ctest --test-dir build --build-config ${{ matrix.build_type }} --output-on-failure
+
+  architecture-check:
+    name: Architecture rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Domain must not include engine/backend/SDL/json
+        run: |
+          if grep -rE '#include.*(<mgdf/engine/|<SDL|<nlohmann)' include/mgdf/domain/ src/domain/; then
+            echo "::error::mgdf::domain violated layering (see ADR 001)"
+            exit 1
+          fi
